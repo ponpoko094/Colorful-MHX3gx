@@ -15,7 +15,8 @@ PLGINFO 	:= 	CTRPluginFramework.plgInfo
 BUILD		:= 	Build
 INCLUDES	:= 	Includes
 SOURCES 	:= 	Sources \
-				Sources/libpon
+				Sources/libpon \
+				Sources/palico_editor
 
 #---------------------------------------------------------------------------------
 # options for code generation

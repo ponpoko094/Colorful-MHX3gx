@@ -7,6 +7,7 @@
 #include "csvc.h"
 #include "libpon/osd_plus.hpp"
 #include "libpon/security.hpp"
+#include "palico_editor/palico_editor.hpp"
 #include "patch.hpp"
 #include "team_and_conditions.hpp"
 
@@ -565,6 +566,11 @@ void InitMenu(PluginMenu& menu) {
   {
     auto* palico_edit = new MenuFolder("ねこ編集");
     {
+      *palico_edit += new MenuEntry(
+          "ねこ編集(GUI)", nullptr, PalicoEditorGui,
+          "ねこの情報を画面で編集します。\n"
+          "A:適用 B:閉じる L/R:ねこ切り替え\n"
+          "変更は適用するまでゲームに書き込まれません。");
       *palico_edit += new MenuEntry("ねこ選択", nullptr, PalicoChoice,
                                     "編集するねこを選択します。");
       *palico_edit += new MenuEntry("装備サポート行動変更", nullptr,
