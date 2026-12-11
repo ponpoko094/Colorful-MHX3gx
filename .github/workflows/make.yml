@@ -19,7 +19,7 @@ jobs:
         run: make
 
       - name: Upload Plugin
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: Colorful-MHX3gx.3gx
           path: Colorful-MHX3gx.3gx
