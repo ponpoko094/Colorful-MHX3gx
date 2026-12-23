@@ -92,7 +92,7 @@ static MenuEntry* EnableEntry(MenuEntry* entry) {
 // Useful to do code edits safely
 void PatchProcess(FwkSettings& settings) {
   ToggleTouchscreenForceOn();
-  GetPatchColorData();
+  LoadPatchColorData();
 
   // プラグインの設定
   // アクションリプレイ
@@ -891,96 +891,7 @@ void InitMenu(PluginMenu& menu) {
     }
     *bonus += calculator;
 
-    auto* patch_process_editor = new MenuFolder("CTRPFの色を変更");
-    {
-      auto* patch_process_editor_ui = new MenuFolder("UI");
-      {
-        *patch_process_editor_ui += new MenuEntry(
-            "Main Text Color", nullptr, PatchProcessUiMainTextColorEditor);
-        *patch_process_editor_ui +=
-            new MenuEntry("Window Title Color", nullptr,
-                          PatchProcessUiWindowTitleColorEditor);
-        *patch_process_editor_ui +=
-            new MenuEntry("Menu Selected Item Color", nullptr,
-                          PatchProcessUiMenuSelectedItemColorEditor);
-        *patch_process_editor_ui +=
-            new MenuEntry("Menu Unselected Item Color", nullptr,
-                          PatchProcessUiMenuUnselectedItemColorEditor);
-        *patch_process_editor_ui +=
-            new MenuEntry("Background Main Color", nullptr,
-                          PatchProcessUiBackgroundMainColorEditor);
-        *patch_process_editor_ui +=
-            new MenuEntry("Background Secondary Color", nullptr,
-                          PatchProcessUiBackgroundSecondaryColorEditor);
-        *patch_process_editor_ui +=
-            new MenuEntry("Background Border Color", nullptr,
-                          PatchProcessUiBackgroundBorderColorEditor);
-      }
-      *patch_process_editor += patch_process_editor_ui;
-
-      auto* patch_process_editor_keyboard = new MenuFolder("Keyboard");
-      {
-        *patch_process_editor_keyboard += new MenuEntry(
-            "Background", nullptr, PatchProcessKeyboardBackgroundColorEditor);
-        *patch_process_editor_keyboard +=
-            new MenuEntry("Key Background", nullptr,
-                          PatchProcessKeyboardKeyBackgroundColorEditor);
-        *patch_process_editor_keyboard +=
-            new MenuEntry("Key Background Pressed", nullptr,
-                          PatchProcessKeyboardKeyBackgroundPressedColorEditor);
-        *patch_process_editor_keyboard += new MenuEntry(
-            "Key Text", nullptr, PatchProcessKeyboardKeyTextColorEditor);
-        *patch_process_editor_keyboard +=
-            new MenuEntry("Key Text Pressed", nullptr,
-                          PatchProcessKeyboardKeyTextPressedColorEditor);
-        *patch_process_editor_keyboard +=
-            new MenuEntry("Key Text Disabled", nullptr,
-                          PatchProcessKeyboardKeyTextDisabledColorEditor);
-        *patch_process_editor_keyboard += new MenuEntry(
-            "Cursor", nullptr, PatchProcessKeyboardCursorColorEditor);
-        *patch_process_editor_keyboard += new MenuEntry(
-            "Input", nullptr, PatchProcessKeyboardInputColorEditor);
-      }
-      *patch_process_editor += patch_process_editor_keyboard;
-
-      auto* patch_process_editor_custom_keyboard =
-          new MenuFolder("Custom Keyboard");
-      {
-        *patch_process_editor_custom_keyboard +=
-            new MenuEntry("Background Main", nullptr,
-                          PatchProcessCustomKeyboardBackgroundMainColorEditor);
-        *patch_process_editor_custom_keyboard += new MenuEntry(
-            "Background Secondary", nullptr,
-            PatchProcessCustomKeyboardBackgroundSecondaryColorEditor);
-        *patch_process_editor_custom_keyboard += new MenuEntry(
-            "Background Border", nullptr,
-            PatchProcessCustomKeyboardBackgroundBorderColorEditor);
-        *patch_process_editor_custom_keyboard +=
-            new MenuEntry("Key Background", nullptr,
-                          PatchProcessCustomKeyboardKeyBackgroundColorEditor);
-        *patch_process_editor_custom_keyboard += new MenuEntry(
-            "Key Background Pressed", nullptr,
-            PatchProcessCustomKeyboardKeyBackgroundPressedColorEditor);
-        *patch_process_editor_custom_keyboard += new MenuEntry(
-            "Key Text", nullptr, PatchProcessCustomKeyboardKeyTextColorEditor);
-        *patch_process_editor_custom_keyboard +=
-            new MenuEntry("Key Text Pressed", nullptr,
-                          PatchProcessCustomKeyboardKeyTextPressedColorEditor);
-        *patch_process_editor_custom_keyboard += new MenuEntry(
-            "Scroll Bar Background", nullptr,
-            PatchProcessCustomKeyboardScrollBarBackgroundColorEditor);
-        *patch_process_editor_custom_keyboard +=
-            new MenuEntry("Scroll Bar Thumb", nullptr,
-                          PatchProcessCustomKeyboardScrollBarThumbColorEditor);
-      }
-      *patch_process_editor += patch_process_editor_custom_keyboard;
-
-      *patch_process_editor +=
-          new MenuEntry("Set Default Theme", nullptr, PatchProcessDefaultTheme);
-      *patch_process_editor +=
-          new MenuEntry("Create Default File", nullptr, CreateDefaultFile);
-    }
-    *bonus += patch_process_editor;
+    *bonus += CreateColorEditorFolder();
 
     *bonus += new MenuEntry("RGBチェッカー", nullptr, RgbOutput,
                             "入力されたRGB値がどういう色かが分かります。");
@@ -1098,7 +1009,7 @@ void ShowLocalTime(const FwkSettings& fwk_settings, const Screen& top_screen) {
   }
   days++;
   month++;
-  
+
   am_or_pm = IsAm(hours_24) ? "午前" : "午後";
   hours_12 = Convert24HourTo12Hour(hours_24);
 

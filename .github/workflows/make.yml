@@ -13,13 +13,14 @@ jobs:
       image: pablomk7/libctrpf:0.7.4
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
       - name: Build Plugin
-        run: make
+        run: make -j$(nproc)
 
       - name: Upload Plugin
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v7
         with:
-          name: Colorful-MHX3gx.3gx
           path: Colorful-MHX3gx.3gx
+          archive: false
+          if-no-files-found: error
