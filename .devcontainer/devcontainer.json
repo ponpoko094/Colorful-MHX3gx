@@ -1,0 +1,28 @@
+{
+  "name": "ctrpf",
+  "image": "pablomk7/libctrpf:0.7.4",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools"
+      ],
+      "settings": {
+        "C_Cpp.codeAnalysis.clangTidy.enabled": true,
+        "C_Cpp.codeAnalysis.clangTidy.args": [
+          "--extra-arg=--target=arm-none-eabi"
+        ],
+        "C_Cpp.default.compilerPath": "/opt/devkitpro/devkitARM/bin/arm-none-eabi-g++",
+        "C_Cpp.default.intelliSenseMode": "linux-gcc-arm",
+        "C_Cpp.default.cppStandard": "gnu++20",
+        "C_Cpp.default.defines": [
+          "__3DS__"
+        ],
+        "C_Cpp.default.includePath": [
+          "${workspaceFolder}/Includes",
+          "/opt/devkitpro/libctrpf/include",
+          "/opt/devkitpro/libctru/include"
+        ]
+      }
+    }
+  }
+}
