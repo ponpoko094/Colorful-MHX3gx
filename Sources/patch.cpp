@@ -1,791 +1,180 @@
 #include "patch.hpp"
 
+#include <CTRPluginFramework.hpp>
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <optional>
+#include <vector>
+
+#include "types.h"
+
 namespace CTRPluginFramework {
+namespace {
 
-std::string GetPathToBin() {
-  std::string path_to_bin = "patch.bin";
-  return path_to_bin;
+constexpr const char* kPath = "patch.bin";
+
+using Rgb = std::array<u8, 3>;
+static_assert(sizeof(Rgb) == 3, "patch.bin の互換性が崩れます");
+
+// ColorはCTRPF側の定義でunionになっているため、ここだけ許可する
+// NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access)
+Rgb ToRgb(const Color& color) { return {color.r, color.g, color.b}; }
+
+Color ToColor(const Rgb& rgb) { return {rgb.at(0), rgb.at(1), rgb.at(2)}; }
+
+// CreateColorEditorFolderのfoldersと同じ並びにする。
+enum class Group : u8 { kUi, kKbd, kCkbd };
+
+struct Slot {
+  Group group;
+  const char* name;
+  Color def;
+  Color* target;
+};
+
+Slot MakeSlot(Group group, const char* name, u32 def, Color& target) {
+  return {
+      .group = group,
+      .name = name,
+      .def = ToColor({
+          static_cast<u8>(def >> 16U),
+          static_cast<u8>(def >> 8U),
+          static_cast<u8>(def),
+      }),
+      .target = &target,
+  };
 }
 
-void CreateDefaultFile() {
-  const std::string kPathToBin = GetPathToBin();
-  PatchColorData color;
+// patch.bin内の並び順
+const auto& Slots() {
+  using enum Group;
+  FwkSettings& fwk = FwkSettings::Get();
+  auto& kbd = fwk.Keyboard;
+  auto& ckbd = fwk.CustomKeyboard;
+  static const std::array slots{
+      MakeSlot(kUi, "メインテキスト", 0xFFFFFF, fwk.MainTextColor),
+      MakeSlot(kUi, "ウィンドウタイトル", 0xFFFFFF, fwk.WindowTitleColor),
+      MakeSlot(kUi, "選択中の項目", 0xFFFFFF, fwk.MenuSelectedItemColor),
+      MakeSlot(kUi, "非選択の項目", 0xC0C0C0, fwk.MenuUnselectedItemColor),
+      MakeSlot(kUi, "背景(メイン)", 0x000000, fwk.BackgroundMainColor),
+      MakeSlot(kUi, "背景(サブ)", 0x151515, fwk.BackgroundSecondaryColor),
+      MakeSlot(kUi, "枠線", 0xFFFFFF, fwk.BackgroundBorderColor),
+      MakeSlot(kKbd, "背景", 0x000000, kbd.Background),
+      MakeSlot(kKbd, "キー背景", 0x000000, kbd.KeyBackground),
+      MakeSlot(kKbd, "キー背景(押下)", 0xC0C0C0, kbd.KeyBackgroundPressed),
+      MakeSlot(kKbd, "キー文字", 0xFFFFFF, kbd.KeyText),
+      MakeSlot(kKbd, "キー文字(押下)", 0xFFFFFF, kbd.KeyTextPressed),
+      MakeSlot(kKbd, "キー文字(無効)", 0x696969, kbd.KeyTextDisabled),
+      MakeSlot(kKbd, "カーソル", 0xFFFFFF, kbd.Cursor),
+      MakeSlot(kKbd, "入力文字", 0xFFFFFF, kbd.Input),
+      MakeSlot(kCkbd, "背景(メイン)", 0x000000, ckbd.BackgroundMain),
+      MakeSlot(kCkbd, "背景(サブ)", 0x151515, ckbd.BackgroundSecondary),
+      MakeSlot(kCkbd, "枠線", 0xFFFFFF, ckbd.BackgroundBorder),
+      MakeSlot(kCkbd, "キー背景", 0x515151, ckbd.KeyBackground),
+      MakeSlot(kCkbd, "キー背景(押下)", 0xDCDCDC, ckbd.KeyBackgroundPressed),
+      MakeSlot(kCkbd, "キー文字", 0xFFFFFF, ckbd.KeyText),
+      MakeSlot(kCkbd, "キー文字(押下)", 0x000000, ckbd.KeyTextPressed),
+      MakeSlot(kCkbd, "スクロールバー背景", 0xC0C0C0, ckbd.ScrollBarBackground),
+      MakeSlot(kCkbd, "スクロールバーつまみ", 0xDCDCDC, ckbd.ScrollBarThumb),
+  };
+  return slots;
+}
+
+// 現在の画面の色をpatch.binに書き出す。
+void Save() {
+  const auto& slots = Slots();
+  std::vector<Rgb> data(slots.size());
+  std::ranges::transform(slots, data.begin(),
+                         [](const Slot& slot) { return ToRgb(*slot.target); });
+
   File file;
-  if (File::Exists(kPathToBin) != 0) {
-    File::Remove(kPathToBin);
-  }
-  File::Create(kPathToBin);
-  File::Open(file, kPathToBin);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void CreateDefaultFile(MenuEntry* /*entry*/) {
-  const Keyboard kKeyboard("patch.binを初期化しますか？", {"はい", "いいえ"});
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0) {
-    CreateDefaultFile();
+  if (File::Open(file, kPath, File::RWC | File::TRUNCATE) == File::SUCCESS) {
+    file.Write(data.data(), data.size() * sizeof(Rgb));
   }
 }
 
-void GetPatchColorData() {
-  const std::string kPathToBin = GetPathToBin();
-  PatchColorData color;
+// patch.binを読んで画面の色に反映する。
+bool Load() {
+  const auto& slots = Slots();
+  std::vector<Rgb> data(slots.size());
+  const std::size_t bytes = data.size() * sizeof(Rgb);
+
   File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
+  if (File::Open(file, kPath, File::READ) != File::SUCCESS ||
+      file.GetSize() != bytes ||
+      file.Read(data.data(), bytes) != File::SUCCESS) {
+    return false;
   }
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  FwkSettings::Get().MainTextColor =
-      Color(color.ui_main_text_r, color.ui_main_text_g, color.ui_main_text_b);
-  FwkSettings::Get().WindowTitleColor =
-      Color(color.ui_window_title_r, color.ui_window_title_g,
-            color.ui_window_title_b);
-  FwkSettings::Get().MenuSelectedItemColor =
-      Color(color.ui_menu_selected_item_r, color.ui_menu_selected_item_g,
-            color.ui_menu_selected_item_b);
-  FwkSettings::Get().MenuUnselectedItemColor =
-      Color(color.ui_menu_unselected_item_r, color.ui_menu_unselected_item_g,
-            color.ui_menu_unselected_item_b);
-  FwkSettings::Get().BackgroundMainColor =
-      Color(color.ui_background_main_r, color.ui_background_main_g,
-            color.ui_background_main_b);
-  FwkSettings::Get().BackgroundSecondaryColor =
-      Color(color.ui_background_secondary_r, color.ui_background_secondary_g,
-            color.ui_background_secondary_b);
-  FwkSettings::Get().BackgroundBorderColor =
-      Color(color.ui_background_border_r, color.ui_background_border_g,
-            color.ui_background_border_b);
-  FwkSettings::Get().Keyboard.Background =
-      Color(color.keyboard_background_r, color.keyboard_background_g,
-            color.keyboard_background_b);
-  FwkSettings::Get().Keyboard.KeyBackground =
-      Color(color.keyboard_key_background_r, color.keyboard_key_background_g,
-            color.keyboard_key_background_b);
-  FwkSettings::Get().Keyboard.KeyBackgroundPressed =
-      Color(color.keyboard_key_background_pressed_r,
-            color.keyboard_key_background_pressed_g,
-            color.keyboard_key_background_pressed_b);
-  FwkSettings::Get().Keyboard.KeyText =
-      Color(color.keyboard_key_text_r, color.keyboard_key_text_g,
-            color.keyboard_key_text_b);
-  FwkSettings::Get().Keyboard.KeyTextPressed = Color(
-      color.keyboard_key_text_pressed_r, color.keyboard_key_text_pressed_g,
-      color.keyboard_key_text_pressed_b);
-  FwkSettings::Get().Keyboard.KeyTextDisabled = Color(
-      color.keyboard_key_text_disabled_r, color.keyboard_key_text_disabled_g,
-      color.keyboard_key_text_disabled_b);
-  FwkSettings::Get().Keyboard.Cursor =
-      Color(color.keyboard_cursor_r, color.keyboard_cursor_g,
-            color.keyboard_cursor_b);
-  FwkSettings::Get().Keyboard.Input = Color(
-      color.keyboard_input_r, color.keyboard_input_g, color.keyboard_input_b);
 
-  FwkSettings::Get().CustomKeyboard.BackgroundMain =
-      Color(color.custom_keyboard_background_main_r,
-            color.custom_keyboard_background_main_g,
-            color.custom_keyboard_background_main_b);
-  FwkSettings::Get().CustomKeyboard.BackgroundSecondary =
-      Color(color.custom_keyboard_background_secondary_r,
-            color.custom_keyboard_background_secondary_g,
-            color.custom_keyboard_background_secondary_b);
-  FwkSettings::Get().CustomKeyboard.BackgroundBorder =
-      Color(color.custom_keyboard_background_border_r,
-            color.custom_keyboard_background_border_g,
-            color.custom_keyboard_background_border_b);
-  FwkSettings::Get().CustomKeyboard.KeyBackground =
-      Color(color.custom_keyboard_key_background_r,
-            color.custom_keyboard_key_background_g,
-            color.custom_keyboard_key_background_b);
-  FwkSettings::Get().CustomKeyboard.KeyBackgroundPressed =
-      Color(color.custom_keyboard_key_background_pressed_r,
-            color.custom_keyboard_key_background_pressed_g,
-            color.custom_keyboard_key_background_pressed_b);
-  FwkSettings::Get().CustomKeyboard.KeyText =
-      Color(color.custom_keyboard_key_text_r, color.custom_keyboard_key_text_g,
-            color.custom_keyboard_key_text_b);
-  FwkSettings::Get().CustomKeyboard.KeyTextPressed =
-      Color(color.custom_keyboard_key_text_pressed_r,
-            color.custom_keyboard_key_text_pressed_g,
-            color.custom_keyboard_key_text_pressed_b);
-  FwkSettings::Get().CustomKeyboard.ScrollBarBackground =
-      Color(color.custom_keyboard_scroll_bar_background_r,
-            color.custom_keyboard_scroll_bar_background_g,
-            color.custom_keyboard_scroll_bar_background_b);
-  FwkSettings::Get().CustomKeyboard.ScrollBarThumb =
-      Color(color.custom_keyboard_scroll_bar_thumb_r,
-            color.custom_keyboard_scroll_bar_thumb_g,
-            color.custom_keyboard_scroll_bar_thumb_b);
-  file.Close();
+  for (std::size_t i = 0; i < slots.size(); ++i) {
+    *slots.at(i).target = ToColor(data.at(i));
+  }
+  return true;
 }
 
-void PatchProcessUiMainTextColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
+void ResetToDefault() {
+  for (const Slot& slot : Slots()) {
+    *slot.target = slot.def;
   }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.ui_main_text_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.ui_main_text_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.ui_main_text_b = value;
-  }
-  FwkSettings::Get().MainTextColor =
-      Color(color.ui_main_text_r, color.ui_main_text_g, color.ui_main_text_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
+  Save();
 }
 
-void PatchProcessUiWindowTitleColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
+std::optional<Rgb> PickColor(Rgb rgb) {
+  const int choice = Keyboard("どの値を変更しますか？", {"R", "G", "B"}).Open();
+  if (choice < 0) {
+    return std::nullopt;
   }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.ui_window_title_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.ui_window_title_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.ui_window_title_b = value;
+
+  u8& value = rgb.at(static_cast<std::size_t>(choice));
+  if (Keyboard("値を入力してください").Open(value, value) != 0) {
+    return std::nullopt;
   }
-  FwkSettings::Get().WindowTitleColor =
-      Color(color.ui_window_title_r, color.ui_window_title_g,
-            color.ui_window_title_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
+  return rgb;
 }
 
-void PatchProcessUiMenuSelectedItemColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
+void EditColor(MenuEntry* entry) {
+  Color& color = *static_cast<Color*>(entry->GetArg());
+
+  const std::optional<Rgb> picked = PickColor(ToRgb(color));
+  if (picked.has_value()) {
+    color = ToColor(*picked);
+    Save();
   }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.ui_menu_selected_item_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.ui_menu_selected_item_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.ui_menu_selected_item_b = value;
-  }
-  FwkSettings::Get().MenuSelectedItemColor =
-      Color(color.ui_menu_selected_item_r, color.ui_menu_selected_item_g,
-            color.ui_menu_selected_item_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
 }
 
-void PatchProcessUiMenuUnselectedItemColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
+}  // namespace
+
+void LoadPatchColorData() {
+  if (!Load()) {
+    ResetToDefault();
   }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.ui_menu_unselected_item_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.ui_menu_unselected_item_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.ui_menu_unselected_item_b = value;
-  }
-  FwkSettings::Get().MenuUnselectedItemColor =
-      Color(color.ui_menu_unselected_item_r, color.ui_menu_unselected_item_g,
-            color.ui_menu_unselected_item_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
 }
 
-void PatchProcessUiBackgroundMainColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.ui_background_main_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.ui_background_main_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.ui_background_main_b = value;
-  }
-  FwkSettings::Get().BackgroundMainColor =
-      Color(color.ui_background_main_r, color.ui_background_main_g,
-            color.ui_background_main_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
+MenuFolder* CreateColorEditorFolder() {
+  const std::array folders{
+      new MenuFolder("UI"),
+      new MenuFolder("キーボード"),
+      new MenuFolder("カスタムキーボード"),
+  };
 
-void PatchProcessUiBackgroundSecondaryColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
+  for (const Slot& slot : Slots()) {
+    auto* entry = new MenuEntry(slot.name, nullptr, EditColor);
+    entry->SetArg(slot.target);
+    folders.at(static_cast<std::size_t>(slot.group))->Append(entry);
   }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.ui_background_secondary_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.ui_background_secondary_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.ui_background_secondary_b = value;
-  }
-  FwkSettings::Get().BackgroundSecondaryColor =
-      Color(color.ui_background_secondary_r, color.ui_background_secondary_g,
-            color.ui_background_secondary_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
 
-void PatchProcessUiBackgroundBorderColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
+  auto* root = new MenuFolder("CTRPFの色を変更");
+  for (MenuFolder* folder : folders) {
+    root->Append(folder);
   }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.ui_background_border_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.ui_background_border_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.ui_background_border_b = value;
-  }
-  FwkSettings::Get().BackgroundBorderColor =
-      Color(color.ui_background_border_r, color.ui_background_border_g,
-            color.ui_background_border_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
+  root->Append(new MenuEntry("色を初期値に戻す", nullptr, [](MenuEntry*) {
+    if (Keyboard("初期値に戻しますか？", {"はい", "いいえ"}).Open() == 0) {
+      ResetToDefault();
+    }
+  }));
 
-void PatchProcessKeyboardBackgroundColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.keyboard_background_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.keyboard_background_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.keyboard_background_b = value;
-  }
-  FwkSettings::Get().Keyboard.Background =
-      Color(color.keyboard_background_r, color.keyboard_background_g,
-            color.keyboard_background_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessKeyboardKeyBackgroundColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_background_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_background_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_background_b = value;
-  }
-  FwkSettings::Get().Keyboard.KeyBackground =
-      Color(color.keyboard_key_background_r, color.keyboard_key_background_g,
-            color.keyboard_key_background_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessKeyboardKeyBackgroundPressedColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_background_pressed_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_background_pressed_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_background_pressed_b = value;
-  }
-  FwkSettings::Get().Keyboard.KeyBackgroundPressed =
-      Color(color.keyboard_key_background_pressed_r,
-            color.keyboard_key_background_pressed_g,
-            color.keyboard_key_background_pressed_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessKeyboardKeyTextColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_text_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_text_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_text_b = value;
-  }
-  FwkSettings::Get().Keyboard.KeyText =
-      Color(color.keyboard_key_text_r, color.keyboard_key_text_g,
-            color.keyboard_key_text_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessKeyboardKeyTextPressedColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_text_pressed_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_text_pressed_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_text_pressed_b = value;
-  }
-  FwkSettings::Get().Keyboard.KeyTextPressed = Color(
-      color.keyboard_key_text_pressed_r, color.keyboard_key_text_pressed_g,
-      color.keyboard_key_text_pressed_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessKeyboardKeyTextDisabledColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_text_disabled_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_text_disabled_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.keyboard_key_text_disabled_b = value;
-  }
-  FwkSettings::Get().Keyboard.KeyTextDisabled = Color(
-      color.keyboard_key_text_disabled_r, color.keyboard_key_text_disabled_g,
-      color.keyboard_key_text_disabled_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessKeyboardCursorColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.keyboard_cursor_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.keyboard_cursor_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.keyboard_cursor_b = value;
-  }
-  FwkSettings::Get().Keyboard.Cursor =
-      Color(color.keyboard_cursor_r, color.keyboard_cursor_g,
-            color.keyboard_cursor_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessKeyboardInputColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.keyboard_input_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.keyboard_input_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.keyboard_input_b = value;
-  }
-  FwkSettings::Get().Keyboard.Input = Color(
-      color.keyboard_input_r, color.keyboard_input_g, color.keyboard_input_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessCustomKeyboardBackgroundMainColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_background_main_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_background_main_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_background_main_b = value;
-  }
-  FwkSettings::Get().CustomKeyboard.BackgroundMain =
-      Color(color.custom_keyboard_background_main_r,
-            color.custom_keyboard_background_main_g,
-            color.custom_keyboard_background_main_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessCustomKeyboardBackgroundSecondaryColorEditor(
-    MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_background_secondary_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_background_secondary_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_background_secondary_b = value;
-  }
-  FwkSettings::Get().CustomKeyboard.BackgroundSecondary =
-      Color(color.custom_keyboard_background_secondary_r,
-            color.custom_keyboard_background_secondary_g,
-            color.custom_keyboard_background_secondary_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessCustomKeyboardBackgroundBorderColorEditor(
-    MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_background_border_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_background_border_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_background_border_b = value;
-  }
-  FwkSettings::Get().CustomKeyboard.BackgroundBorder =
-      Color(color.custom_keyboard_background_border_r,
-            color.custom_keyboard_background_border_g,
-            color.custom_keyboard_background_border_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessCustomKeyboardKeyBackgroundColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_key_background_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_key_background_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_key_background_b = value;
-  }
-  FwkSettings::Get().CustomKeyboard.KeyBackground =
-      Color(color.custom_keyboard_key_background_r,
-            color.custom_keyboard_key_background_g,
-            color.custom_keyboard_key_background_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessCustomKeyboardKeyBackgroundPressedColorEditor(
-    MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_key_background_pressed_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_key_background_pressed_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_key_background_pressed_b = value;
-  }
-  FwkSettings::Get().CustomKeyboard.KeyBackgroundPressed =
-      Color(color.custom_keyboard_key_background_pressed_r,
-            color.custom_keyboard_key_background_pressed_g,
-            color.custom_keyboard_key_background_pressed_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessCustomKeyboardKeyTextColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_key_text_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_key_text_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_key_text_b = value;
-  }
-  FwkSettings::Get().CustomKeyboard.KeyText =
-      Color(color.custom_keyboard_key_text_r, color.custom_keyboard_key_text_g,
-            color.custom_keyboard_key_text_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessCustomKeyboardKeyTextPressedColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_key_text_pressed_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_key_text_pressed_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_key_text_pressed_b = value;
-  }
-  FwkSettings::Get().CustomKeyboard.KeyTextPressed =
-      Color(color.custom_keyboard_key_text_pressed_r,
-            color.custom_keyboard_key_text_pressed_g,
-            color.custom_keyboard_key_text_pressed_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessCustomKeyboardScrollBarBackgroundColorEditor(
-    MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_scroll_bar_background_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_scroll_bar_background_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_scroll_bar_background_b = value;
-  }
-  FwkSettings::Get().CustomKeyboard.ScrollBarBackground =
-      Color(color.custom_keyboard_scroll_bar_background_r,
-            color.custom_keyboard_scroll_bar_background_g,
-            color.custom_keyboard_scroll_bar_background_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessCustomKeyboardScrollBarThumbColorEditor(MenuEntry* /*entry*/) {
-  const std::string kPathToBin = GetPathToBin();
-  File file;
-  if (File::Exists(kPathToBin) == 0) {
-    CreateDefaultFile();
-  }
-  PatchColorData color;
-  File::Open(file, kPathToBin);
-  file.Read(reinterpret_cast<char*>(&color), sizeof(color));
-  const Keyboard kKeyboard("どの値を変更しますか？", {"R", "G", "B"});
-  u8 value = 0;
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_scroll_bar_thumb_r = value;
-  } else if (kChoice == 1 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_scroll_bar_thumb_g = value;
-  } else if (kChoice == 2 && kKeyboard.Open(value) == 0) {
-    color.custom_keyboard_scroll_bar_thumb_b = value;
-  }
-  FwkSettings::Get().CustomKeyboard.ScrollBarThumb =
-      Color(color.custom_keyboard_scroll_bar_thumb_r,
-            color.custom_keyboard_scroll_bar_thumb_g,
-            color.custom_keyboard_scroll_bar_thumb_b);
-  file.Rewind();
-  file.Write(reinterpret_cast<char*>(&color), sizeof(color));
-  file.Close();
-}
-
-void PatchProcessDefaultTheme(MenuEntry* /*entry*/) {
-  const Keyboard kKeyboard("CTRPFの色を元に戻しますか？", {"はい", "いいえ"});
-  const int kChoice = kKeyboard.Open();
-  if (kChoice == 0) {
-    FwkSettings::SetThemeDefault();
-  }
+  return root;
 }
 
 }  // namespace CTRPluginFramework
