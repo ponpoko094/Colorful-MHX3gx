@@ -1,23 +1,29 @@
 ---
 FormatStyle: file
 
-Checks: >
-  -*,
-  bugprone-*,
-  cert-*,
-  clang-analyzer-*,
-  cppcoreguidelines-*,
-  google-*,
-  misc-*,
-  modernize-*,
-  performance-*,
-  portability-*,
-  readability-*,
-  -modernize-use-trailing-return-type,
-  -readability-magic-numbers,
-  -readability-named-parameter,
-  -cppcoreguidelines-avoid-magic-numbers,
-  -cppcoreguidelines-init-variables,
-  -cppcoreguidelines-pro-type-reinterpret-cast,
-  -cppcoreguidelines-owning-memory
+Checks:
+  - '-*'
+  - 'bugprone-*'
+  - 'cert-*'
+  - 'clang-analyzer-*'
+  - 'cppcoreguidelines-*'
+  - 'google-*'
+  - 'misc-*'
+  - 'modernize-*'
+  - 'performance-*'
+  - 'portability-*'
+  - 'readability-*'
+  - '-cppcoreguidelines-avoid-magic-numbers'
+  - '-cppcoreguidelines-owning-memory'
+  - '-cppcoreguidelines-pro-type-reinterpret-cast'
+  - '-cppcoreguidelines-pro-type-vararg'
+  - '-modernize-use-trailing-return-type'
+  - '-readability-magic-numbers'
+
+CheckOptions:
+  # CTRPFのヘッダはまとめてincludeする前提の作りなので対象外にする
+  misc-include-cleaner.IgnoreHeaders: 'CTRPluginFramework.*;3ds.*;types\.h'
+
+  # メニュー用の関数は引数の型がMenuEntry*に決まっているため、引数は対象外にする
+  misc-const-correctness.AnalyzeParameters: false
 ...
