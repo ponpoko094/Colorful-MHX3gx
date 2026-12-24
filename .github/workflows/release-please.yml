@@ -1,0 +1,41 @@
+name: Release Please
+
+on:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  release-please:
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+
+      # ここから下はリリースPRをマージしたときに動く
+      - uses: actions/checkout@v7
+        if: ${{ steps.release.outputs.release_created }}
+        with:
+          ref: ${{ steps.release.outputs.tag_name }}
+
+      - name: Build Plugin
+        if: ${{ steps.release.outputs.release_created }}
+        run: |
+          docker run --rm \
+            -v "$PWD:/build/Colorful-MHX3gx" \
+            -w /build/Colorful-MHX3gx \
+            pablomk7/libctrpf:0.7.4 \
+            make -j"$(nproc)"
+
+      - name: Upload Plugin
+        if: ${{ steps.release.outputs.release_created }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ steps.release.outputs.tag_name }}
+        run: gh release upload "$TAG_NAME" Colorful-MHX3gx.3gx
