@@ -1,13 +1,13 @@
-Author: Nanquitas
+Author: ponpoko094
 
 Version: # Plugin version
-    Major: 0
-    Minor: 7
-    Revision: 2
+    Major: 4
+    Minor: 1
+    Revision: 0
 
 Targets: # Low TitleId of games which are compatibles with this plugin (0 for all)
 
-Title: CTRPF - Blank Template
+Title: Colorful-MHX3gx
 
 Summary: A CTRPF Plugin, with a lot of tools
 
