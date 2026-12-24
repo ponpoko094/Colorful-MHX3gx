@@ -9,6 +9,7 @@
 #include "libpon/security.hpp"
 #include "patch.hpp"
 #include "team_and_conditions.hpp"
+#include "version.hpp"
 
 namespace CTRPluginFramework {
 
@@ -1045,7 +1046,8 @@ int main() {
       "Twitter @ponpoko094\n"
       "github.com/ponpoko094/Colorful-MHX3gx";
 
-  auto* menu = new PluginMenu(kTitle, 4, 1, 0, kAbout, 0);
+  auto* menu = new PluginMenu(kTitle, kVersionMajor, kVersionMinor,
+                              kVersionRevision, kAbout, 0);
 
   // Synchronize the menu with frame event
   menu->SynchronizeWithFrame(true);
