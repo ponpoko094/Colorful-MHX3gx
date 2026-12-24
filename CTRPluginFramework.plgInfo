@@ -2,7 +2,7 @@ Author: ponpoko094
 
 Version: # Plugin version
     Major: 4 # x-release-please-major
-    Minor: 1 # x-release-please-minor
+    Minor: 2 # x-release-please-minor
     Revision: 0 # x-release-please-patch
 
 Targets: # Low TitleId of games which are compatibles with this plugin (0 for all)
